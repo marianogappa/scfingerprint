@@ -127,6 +127,7 @@ func featureNamesV3() []string {
 
 type accumulator struct {
 	name, race string
+	evenFrames bool
 
 	frames []float64
 
@@ -200,7 +201,11 @@ func (a *accumulator) addPos(x, y float64) {
 // (frame) order.
 func (a *accumulator) add(cmd repcmd.Cmd) {
 	base := cmd.BaseCmd()
-	f := float64(base.Frame)
+	frame := base.Frame
+	if a.evenFrames {
+		frame &^= 1
+	}
+	f := float64(frame)
 	hasPrev := len(a.frames) > 0
 	prevF := 0.0
 	if hasPrev {

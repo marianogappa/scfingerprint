@@ -22,6 +22,7 @@ import (
 	"github.com/marianogappa/scfingerprint/internal/dataset"
 	"github.com/marianogappa/scfingerprint/internal/fingerprint"
 	"github.com/marianogappa/scfingerprint/internal/hygiene"
+	"github.com/marianogappa/scfingerprint/internal/model"
 	"github.com/marianogappa/scfingerprint/internal/scoring"
 	"github.com/marianogappa/scfingerprint/internal/training"
 )
@@ -56,6 +57,7 @@ func main() {
 	registryPath := flag.String("registry", "internal/registry/registry.json", "identity map, so a pro's own alts are not counted as impostors when measuring their null")
 	exclusionsPath := flag.String("pro-exclusions", "corpus/pro_exclusions.json", "aurora IDs that must not be enrolled under a given pro name")
 	outDir := flag.String("out", "dataset/players", "output directory for identity JSON files")
+	artifactPath := flag.String("artifact", "", "model artifact to enroll and measure nulls with (default: the embedded model; pass internal/model/artifact_archive.json with an -archive CSV)")
 	minGames := flag.Int("min-games", 20, "minimum games per identity")
 	maxGames := flag.Int("max-games", 0, "cap each identity at its N most recent games (0 = no cap)")
 	flag.Parse()
@@ -109,7 +111,7 @@ func main() {
 	}
 	log.Printf("registry knows accounts for %d names", len(registryAuroras))
 
-	scorer, err := scoring.NewFromEmbedded()
+	scorer, err := loadScorer(*artifactPath)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -382,6 +384,21 @@ func anchorLargestFirst(groups [][]training.Sample, groupIDs []string) ([][]trai
 		outGroups[i], outIDs[i] = groups[idx], groupIDs[idx]
 	}
 	return outGroups, outIDs
+}
+
+func loadScorer(path string) (*scoring.Scorer, error) {
+	if path == "" {
+		return scoring.NewFromEmbedded()
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	a, err := model.Load(data)
+	if err != nil {
+		return nil, err
+	}
+	return scoring.New(a)
 }
 
 // loadProExclusions reads the curated {pro: {auroraID: reason}} map of

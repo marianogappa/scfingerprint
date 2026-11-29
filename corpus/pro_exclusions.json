@@ -8,5 +8,8 @@
  },
  "Killer": {
   "12273860": "corrected mirror attribution (#65) drops the shipped block self-consistency to 0.832, below the 0.850 verify floor, though the per-sample gated measure reads 0.913; re-enroll when the account has more games"
+ },
+ "FlaSh": {
+  "18505773": "its only games are 2007-2016 community-archive replays, which record commands on even frames only; that era stamp made this fingerprint the top match for most pre-2017 replays of any player (zimp's issue corpus: Bisu, Mong, Free called FlaSh). Without the stamp the set's self-consistency falls to 0.831, and two games (GTR-2-Go 2007-10-02, Meadowlands 2009-05-30) do not fingerprint as him. Re-enroll from verified modern replays."
  }
 }

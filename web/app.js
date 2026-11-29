@@ -152,7 +152,7 @@ class ReplaySet {
     const whys = this.evaluate();
     return this.rows.filter((_, i) => !whys[i]).map((r) => {
       const p = r.players.find((x) => x.id === r.choice);
-      return { vector: p.vector, race: p.race };
+      return { vector: p.vector, archive_vector: p.archive_vector, archive: p.archive, race: p.race };
     });
   }
 
@@ -271,7 +271,6 @@ function catalogBlock(res) {
 }
 
 const LEAD_REASON = {
-  margin: "The closest catalogued player isn't far enough ahead of the next one to call it.",
   bar: "The closest catalogued player has a common style, so naming them takes more evidence.",
 };
 

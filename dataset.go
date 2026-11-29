@@ -25,6 +25,9 @@ type Dataset struct {
 	projs  [][]float64 // cached projected embeddings, parallel to fps
 	links  []string    // Liquipedia profile URLs, parallel to fps; "" when unknown
 	bars   []float64   // per-identity claim bars, parallel to fps; 0 when unknown
+	// archive marks the archive catalog: games resolved from a Replay are
+	// extracted as ArchiveVector.
+	archive bool
 }
 
 // NewDataset creates an empty dataset backed by the embedded model.
@@ -44,7 +47,24 @@ func BuiltinDataset(minConfidence string) (*Dataset, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scfingerprint: loading built-in dataset: %w", err)
 	}
-	d := &Dataset{scorer: db.Scorer()}
+	return fromDB(db, false)
+}
+
+// BuiltinArchiveDataset loads the archive catalog: the same identities as
+// BuiltinDataset, built and scored with frames rounded to even. Match
+// pre-Remastered replays (PlayerVector.Archive) against it, passing
+// ArchiveVector; the modern catalog reads their timing as a style and
+// misattributes them.
+func BuiltinArchiveDataset(minConfidence string) (*Dataset, error) {
+	db, err := dataset.NewArchiveDataset(minConfidence)
+	if err != nil {
+		return nil, fmt.Errorf("scfingerprint: loading built-in archive dataset: %w", err)
+	}
+	return fromDB(db, true)
+}
+
+func fromDB(db *dataset.DatasetDB, archive bool) (*Dataset, error) {
+	d := &Dataset{scorer: db.Scorer(), archive: archive}
 	// Identities() and Fingerprints() are parallel: both are built in
 	// sorted-by-ID order by NewDefaultDataset.
 	ids := db.Identities()

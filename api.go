@@ -39,7 +39,7 @@ func MatchMany(games []PlayerGame, db *Dataset, opts ...Option) ([]MatchResult, 
 		opt(&o)
 	}
 
-	whitened, err := extractAndTransform(games, db.scorer)
+	whitened, err := extractAndTransform(games, db.scorer, db.archive)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +87,15 @@ func Same(a, b []PlayerGame, opts ...Option) (Verdict, error) {
 		return Verdict{}, fmt.Errorf("scfingerprint: both sides must have at least one game")
 	}
 
-	scorer, err := scoring.NewFromEmbedded()
+	o := defaultOptions()
+	for _, opt := range opts {
+		opt(&o)
+	}
+	newScorer := scoring.NewFromEmbedded
+	if o.archive {
+		newScorer = scoring.NewFromEmbeddedArchive
+	}
+	scorer, err := newScorer()
 	if err != nil {
 		return Verdict{}, err
 	}
@@ -96,11 +104,11 @@ func Same(a, b []PlayerGame, opts ...Option) (Verdict, error) {
 	if len(b) < len(a) {
 		probe, reference = b, a
 	}
-	wp, err := extractAndTransform(probe, scorer)
+	wp, err := extractAndTransform(probe, scorer, o.archive)
 	if err != nil {
 		return Verdict{}, err
 	}
-	wr, err := extractAndTransform(reference, scorer)
+	wr, err := extractAndTransform(reference, scorer, o.archive)
 	if err != nil {
 		return Verdict{}, err
 	}
@@ -181,10 +189,10 @@ func familyWise(alpha float64, n int) float64 {
 
 // extractAndTransform resolves each PlayerGame to a raw vector, then
 // transforms it through the scorer's pipeline into the whitened space.
-func extractAndTransform(games []PlayerGame, scorer *scoring.Scorer) ([][]float64, error) {
+func extractAndTransform(games []PlayerGame, scorer *scoring.Scorer, archive bool) ([][]float64, error) {
 	whitened := make([][]float64, len(games))
 	for i, g := range games {
-		vec, _, err := resolveVector(g)
+		vec, _, err := resolveVector(g, archive)
 		if err != nil {
 			return nil, err
 		}
@@ -199,7 +207,7 @@ func extractAndTransform(games []PlayerGame, scorer *scoring.Scorer) ([][]float6
 
 // resolveVector turns a PlayerGame into a raw feature vector and race,
 // either from a pre-extracted vector or by extracting from the replay.
-func resolveVector(g PlayerGame) ([]float64, string, error) {
+func resolveVector(g PlayerGame, archive bool) ([]float64, string, error) {
 	if g.Vector != nil {
 		return g.Vector, g.Race, nil
 	}
@@ -215,6 +223,9 @@ func resolveVector(g PlayerGame) ([]float64, string, error) {
 			race := g.Race
 			if race == "" {
 				race = pf.Race
+			}
+			if archive {
+				return pf.ArchiveVector, race, nil
 			}
 			return pf.Vector, race, nil
 		}

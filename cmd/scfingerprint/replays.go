@@ -18,6 +18,26 @@ type gameObs struct {
 	pf   features.PlayerFeatures
 }
 
+// vector is the feature vector to score this game with: its archive vector
+// when the probe it belongs to involves any pre-Remastered game.
+func (o gameObs) vector(archive bool) []float64 {
+	if archive {
+		return o.pf.ArchiveVector
+	}
+	return o.pf.Vector
+}
+
+// anyArchive reports whether any game is pre-Remastered, which moves the
+// whole probe to the archive model: mixing eras is only fair in that form.
+func anyArchive(obs []gameObs) bool {
+	for _, o := range obs {
+		if o.pf.Archive {
+			return true
+		}
+	}
+	return false
+}
+
 // collectReplays resolves a --dir flag and/or positional .rep arguments into
 // a sorted list of replay file paths.
 func collectReplays(dir string, files []string) ([]string, error) {

@@ -22,8 +22,16 @@ import (
 	"github.com/marianogappa/scfingerprint/internal/scoring"
 )
 
-//go:embed players/*.json
+//go:embed players/*.json players_archive/*.json
 var playersFS embed.FS
+
+// Catalog directories: players holds fingerprints built from Vector,
+// players_archive the same identities built from ArchiveVector, which is
+// what pre-Remastered replays are matched against.
+const (
+	CatalogModern  = "players"
+	CatalogArchive = "players_archive"
+)
 
 // liquipedia.json maps identity IDs to their Liquipedia profile URL. It lives
 // in its own file rather than in players/*.json so seed-dataset regeneration
@@ -90,7 +98,13 @@ type Alias struct {
 // validates them against the current feature version, and returns the parsed
 // identities and their fingerprints ready for use with NewDataset.
 func LoadEmbedded() ([]Identity, []*fingerprint.Fingerprint, error) {
-	entries, err := playersFS.ReadDir("players")
+	return LoadEmbeddedCatalog(CatalogModern)
+}
+
+// LoadEmbeddedCatalog is LoadEmbedded for one embedded catalog directory
+// (CatalogModern or CatalogArchive).
+func LoadEmbeddedCatalog(dir string) ([]Identity, []*fingerprint.Fingerprint, error) {
+	entries, err := playersFS.ReadDir(dir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("dataset: reading embedded players: %w", err)
 	}
@@ -105,7 +119,7 @@ func LoadEmbedded() ([]Identity, []*fingerprint.Fingerprint, error) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
-		data, err := playersFS.ReadFile(path.Join("players", e.Name()))
+		data, err := playersFS.ReadFile(path.Join(dir, e.Name()))
 		if err != nil {
 			return nil, nil, fmt.Errorf("dataset: reading %s: %w", e.Name(), err)
 		}
@@ -155,7 +169,21 @@ func NewDefaultDataset(scorer *scoring.Scorer, minConfidence string) (*DatasetDB
 			return nil, err
 		}
 	}
-	ids, fps, err := LoadEmbedded()
+	return newCatalogDataset(scorer, CatalogModern, minConfidence)
+}
+
+// NewArchiveDataset loads the embedded archive catalog with the embedded
+// archive model, for matching pre-Remastered replays.
+func NewArchiveDataset(minConfidence string) (*DatasetDB, error) {
+	scorer, err := scoring.NewFromEmbeddedArchive()
+	if err != nil {
+		return nil, err
+	}
+	return newCatalogDataset(scorer, CatalogArchive, minConfidence)
+}
+
+func newCatalogDataset(scorer *scoring.Scorer, dir, minConfidence string) (*DatasetDB, error) {
+	ids, fps, err := LoadEmbeddedCatalog(dir)
 	if err != nil {
 		return nil, err
 	}

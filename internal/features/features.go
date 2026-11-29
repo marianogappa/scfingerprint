@@ -38,9 +38,17 @@ type PlayerFeatures struct {
 	Name     string
 	Race     string
 	Vector   []float64 // len == len(FeatureNames(Version))
-	Version  int       // feature schema version
-	Frames   int       // game length in frames
-	CmdCount int       // commands issued by this player
+	// ArchiveVector is Vector computed with every command frame rounded down
+	// to even, the only timing pre-Remastered replays can record. Vectors from
+	// both eras are comparable only in this form.
+	ArchiveVector []float64
+	// Archive is true when the replay records commands on even frames only,
+	// the signature of a pre-Remastered (pre-2017) game. Such games must be
+	// scored against the archive model, using ArchiveVector.
+	Archive  bool
+	Version  int // feature schema version
+	Frames   int // game length in frames
+	CmdCount int // commands issued by this player
 }
 
 // Option customizes extraction eligibility thresholds.
@@ -90,6 +98,7 @@ func Extract(r *rep.Replay, opts ...Option) ([]PlayerFeatures, error) {
 	r.Compute()
 
 	accs := map[byte]*accumulator{}
+	archiveAccs := map[byte]*accumulator{}
 	var order []byte
 	for _, p := range r.Header.Players {
 		if p.Observer || p.Type == nil || p.Type.Name != "Human" {
@@ -105,14 +114,25 @@ func Extract(r *rep.Replay, opts ...Option) ([]PlayerFeatures, error) {
 			a.race = p.Race.Name
 		}
 		accs[p.ID] = a
+		aa := newAccumulator(cmdCount)
+		aa.name, aa.race, aa.evenFrames = a.name, a.race, true
+		archiveAccs[p.ID] = aa
 		order = append(order, p.ID)
 	}
 
+	var humanCmds, oddCmds int
 	for _, cmd := range r.Commands.Cmds {
-		if a, ok := accs[cmd.BaseCmd().PlayerID]; ok {
+		base := cmd.BaseCmd()
+		if a, ok := accs[base.PlayerID]; ok {
 			a.add(cmd)
+			archiveAccs[base.PlayerID].add(cmd)
+			humanCmds++
+			if base.Frame%2 == 1 {
+				oddCmds++
+			}
 		}
 	}
+	archive := IsArchiveTiming(humanCmds, oddCmds)
 
 	gameFrames := int(r.Header.Frames)
 	var out []PlayerFeatures
@@ -122,16 +142,32 @@ func Extract(r *rep.Replay, opts ...Option) ([]PlayerFeatures, error) {
 			continue
 		}
 		out = append(out, PlayerFeatures{
-			PlayerID: id,
-			Name:     a.name,
-			Race:     a.race,
-			Vector:   a.features(),
-			Version:  Version,
-			Frames:   gameFrames,
-			CmdCount: int(a.total),
+			PlayerID:      id,
+			Name:          a.name,
+			Race:          a.race,
+			Vector:        a.features(),
+			ArchiveVector: archiveAccs[id].features(),
+			Archive:       archive,
+			Version:       Version,
+			Frames:        gameFrames,
+			CmdCount:      int(a.total),
 		})
 	}
 	return out, nil
+}
+
+// Archive-timing detection: Remastered replays put about half of all
+// commands on odd frames, pre-Remastered ones put under 1% there.
+const (
+	archiveMinCommands = 300
+	archiveMaxOddFrac  = 0.05
+)
+
+// IsArchiveTiming reports whether a replay whose human players issued
+// humanCmds commands, oddCmds of them on odd frames, has pre-Remastered
+// even-frame timing.
+func IsArchiveTiming(humanCmds, oddCmds int) bool {
+	return humanCmds >= archiveMinCommands && float64(oddCmds) < archiveMaxOddFrac*float64(humanCmds)
 }
 
 // ExtractFile parses a replay file and extracts feature vectors from it.

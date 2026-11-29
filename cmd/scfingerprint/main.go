@@ -5,14 +5,14 @@
 //
 //	scfingerprint match <replay.rep>                    # who is each player? vs built-in dataset
 //	scfingerprint match --player 2 --dir replays/       # multi-game evidence for one identity
-//	scfingerprint match --name FlaSh --dir replays/     # same, selecting the player by name
+//	scfingerprint match --name Bisu --dir replays/      # same, selecting the player by name
 //	scfingerprint same --a dirA/ --b dirB/              # are these two players the same human?
 //	scfingerprint enroll --label "C9_FlaSh" --dir reps/ # build a fingerprint file
 //	scfingerprint extract <replay.rep>                  # dump feature vectors (JSON) for debugging
 //	scfingerprint whois Queennnnnn                      # who owns this account name? no replay needed
 //	scfingerprint dataset list                          # who is in the built-in catalog?
-//	scfingerprint dataset show FlaSh                    # one catalog entry in detail
-//	scfingerprint dataset fingerprint FlaSh             # export a catalog fingerprint blob
+//	scfingerprint dataset show Bisu                     # one catalog entry in detail
+//	scfingerprint dataset fingerprint Bisu              # export a catalog fingerprint blob
 //	scfingerprint dataset verify                        # hygiene checks over the built-in dataset
 //
 // Output goes to two separate streams: a human-readable report on stderr
