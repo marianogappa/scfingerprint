@@ -100,6 +100,7 @@ func cmdMatch(args []string) int {
 	if lib.Len() == 0 {
 		return fail(fmt.Errorf("built-in dataset is empty at confidence tier %q", *minConfidence))
 	}
+	libs := &eraLibs{modern: lib, minConfidence: *minConfidence}
 
 	paths, err := collectReplays(*dir, positional)
 	if err != nil {
@@ -118,13 +119,18 @@ func cmdMatch(args []string) int {
 		if err != nil {
 			return fail(err)
 		}
+		archive := anyArchive(sel)
 		games := make([]scfingerprint.PlayerGame, len(sel))
 		files := make([]string, len(sel))
 		for i, o := range sel {
-			games[i] = scfingerprint.PlayerGame{Vector: o.pf.Vector, Race: o.pf.Race, Toon: o.pf.Name}
+			games[i] = scfingerprint.PlayerGame{Vector: o.vector(archive), Race: o.pf.Race, Toon: o.pf.Name}
 			files[i] = o.file
 		}
-		results, err := scfingerprint.MatchMany(games, lib, append(matchOpts, scfingerprint.WithMinZ(*minZ))...)
+		db, err := libs.forEra(archive)
+		if err != nil {
+			return fail(err)
+		}
+		results, err := scfingerprint.MatchMany(games, db, append(matchOpts, scfingerprint.WithMinZ(*minZ))...)
 		if err != nil {
 			return fail(err)
 		}
@@ -132,19 +138,24 @@ func cmdMatch(args []string) int {
 		if label == "" {
 			label = sel[0].pf.Name
 		}
-		r := playerReport{Player: label, Games: len(sel), Verdict: reportVerdict(results, *minZ), Matches: results}
+		r := playerReport{Player: label, Games: len(sel), Verdict: reportVerdict(results, *minZ), Matches: results, Archive: archive}
 		r.setFiles(files)
 		reports = append(reports, r)
 	} else {
 		// Every player of one replay, one game each.
 		for _, o := range obs {
-			results, err := scfingerprint.MatchMany(
-				[]scfingerprint.PlayerGame{{Vector: o.pf.Vector, Race: o.pf.Race, Toon: o.pf.Name}},
-				lib, append(matchOpts, scfingerprint.WithMinZ(*minZ))...)
+			archive := o.pf.Archive
+			db, err := libs.forEra(archive)
 			if err != nil {
 				return fail(err)
 			}
-			r := playerReport{Player: o.pf.Name, Games: 1, Verdict: reportVerdict(results, *minZ), Matches: results}
+			results, err := scfingerprint.MatchMany(
+				[]scfingerprint.PlayerGame{{Vector: o.vector(archive), Race: o.pf.Race, Toon: o.pf.Name}},
+				db, append(matchOpts, scfingerprint.WithMinZ(*minZ))...)
+			if err != nil {
+				return fail(err)
+			}
+			r := playerReport{Player: o.pf.Name, Games: 1, Verdict: reportVerdict(results, *minZ), Matches: results, Archive: archive}
 			r.setFiles([]string{o.file})
 			reports = append(reports, r)
 		}
@@ -176,6 +187,27 @@ func cmdMatch(args []string) int {
 		}
 	}
 	return exitNoMatch
+}
+
+// eraLibs hands out the catalog for a probe's era, loading the archive one
+// only when a pre-Remastered game shows up.
+type eraLibs struct {
+	modern, archive *scfingerprint.Dataset
+	minConfidence   string
+}
+
+func (l *eraLibs) forEra(archive bool) (*scfingerprint.Dataset, error) {
+	if !archive {
+		return l.modern, nil
+	}
+	if l.archive == nil {
+		db, err := scfingerprint.BuiltinArchiveDataset(l.minConfidence)
+		if err != nil {
+			return nil, err
+		}
+		l.archive = db
+	}
+	return l.archive, nil
 }
 
 func reportVerdict(matches []scfingerprint.MatchResult, minZ float64) string {
@@ -212,7 +244,7 @@ func cmdSame(args []string) int {
 		return code
 	}
 
-	sideGames := func(path, name string) ([]scfingerprint.PlayerGame, error) {
+	sideObs := func(path, name string) ([]gameObs, error) {
 		dir, files := "", []string(nil)
 		if info, err := os.Stat(path); err == nil && info.IsDir() {
 			dir = path
@@ -227,31 +259,35 @@ func cmdSame(args []string) int {
 		if err != nil {
 			return nil, err
 		}
-		sel, err := selectObs(obs, name, -1)
-		if err != nil {
-			return nil, err
-		}
-		games := make([]scfingerprint.PlayerGame, len(sel))
-		for i, o := range sel {
-			games[i] = scfingerprint.PlayerGame{Vector: o.pf.Vector, Race: o.pf.Race, Toon: o.pf.Name}
-		}
-		return games, nil
+		return selectObs(obs, name, -1)
 	}
 
-	gamesA, err := sideGames(*a, *nameA)
+	obsA, err := sideObs(*a, *nameA)
 	if err != nil {
 		return fail(fmt.Errorf("side A: %w", err))
 	}
-	gamesB, err := sideGames(*b, *nameB)
+	obsB, err := sideObs(*b, *nameB)
 	if err != nil {
 		return fail(fmt.Errorf("side B: %w", err))
 	}
+	archive := anyArchive(obsA) || anyArchive(obsB)
+	toGames := func(sel []gameObs) []scfingerprint.PlayerGame {
+		games := make([]scfingerprint.PlayerGame, len(sel))
+		for i, o := range sel {
+			games[i] = scfingerprint.PlayerGame{Vector: o.vector(archive), Race: o.pf.Race, Toon: o.pf.Name}
+		}
+		return games
+	}
+	var sameOpts []scfingerprint.Option
+	if archive {
+		sameOpts = append(sameOpts, scfingerprint.WithArchiveModel())
+	}
 
-	v, err := scfingerprint.Same(gamesA, gamesB)
+	v, err := scfingerprint.Same(toGames(obsA), toGames(obsB), sameOpts...)
 	if err != nil {
 		return fail(err)
 	}
-	report := sameReport{Tier: sameVerdict(v.FPR, v.EvidenceN), Verdict: v}
+	report := sameReport{Tier: sameVerdict(v.FPR, v.EvidenceN), Verdict: v, Archive: archive}
 
 	renderSameReport(os.Stderr, pal, verb, bar, report)
 	if verb >= 0 {

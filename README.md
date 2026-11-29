@@ -58,6 +58,12 @@ decades later.
 - **One game is a lead, not proof.** Three or more is where it gets confident.
 - **Team games and custom maps are three to five times worse.** It was tuned on
   ladder 1v1.
+- **Replays from before Remastered (2017) are harder.** They only record
+  commands on even frames, which every old replay shares, so the tool spots them
+  and matches them against a separate archive catalog built to compare both
+  eras fairly (the report says "Era: pre-Remastered"). On old pro games from
+  outside the corpus the right player comes first about half the time, and the
+  tool confidently names far fewer of them than of modern games.
 - **It can be wrong.** It reports its own confidence so you don't have to guess,
   and it deliberately understates rather than overstates.
 
@@ -132,7 +138,10 @@ Reading it:
   with the confidence: only a **strong** verdict says "X *is* Y"; a lead only
   "looks like".
 - **Confidence** is one of four tiers, and the scale legend at the bottom of
-  every run says what each one means.
+  every run says what each one means. Anything above weak also needs the top
+  candidate at least 1.5 clear of the runner-up: a stranger who resembles a
+  crowded style resembles several pros at once, and that gap is what tells
+  the two apart.
 - The **Why block** is the justification, so the call is auditable rather than
   magic.
 - When the matched player has a verified **Liquipedia** page, the report links
@@ -758,6 +767,17 @@ go run ./internal/cmd/seed-dataset -csv /tmp/features.csv -max-games 60
 
 The last step rewrites `internal/dataset/players/` and should reproduce what is
 committed byte for byte.
+
+The archive model and catalog, which pre-Remastered replays are matched against,
+come from the same corpus with every command frame rounded down to even:
+
+```bash
+go run ./internal/cmd/extract-corpus -archive -metadata corpus/replays.jsonl -replays-dir corpus -out /tmp/archive.csv
+go run ./internal/cmd/train -csv /tmp/archive.csv -out internal/model/artifact_archive.json
+go run ./internal/cmd/seed-dataset -csv /tmp/archive.csv -max-games 60 -artifact internal/model/artifact_archive.json -out internal/dataset/players_archive
+```
+
+Regenerate both catalogs together: the archive one must hold the same identities.
 
 ### Refreshing the identity map
 

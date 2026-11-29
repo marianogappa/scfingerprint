@@ -173,6 +173,9 @@ type playerReport struct {
 	Verdict string                      `json:"verdict"`
 	Matches []scfingerprint.MatchResult `json:"matches"`
 	Notes   []string                    `json:"notes,omitempty"`
+	// Archive is true when the games were pre-Remastered and were matched
+	// against the archive catalog.
+	Archive bool `json:"archive,omitempty"`
 }
 
 // setFiles records provenance: `file` for the common one-replay case (the
@@ -223,6 +226,9 @@ func renderMatchReport(w io.Writer, pal palette, verb int, bar string, r playerR
 			pal.bold, pal.tier(r.Verdict), r.Verdict, pal.reset, gamesPhrase(r.Matches[0].EvidenceN))
 	}
 	writeBlock(w, pal, "Why:", matchWhyLines(r))
+	if r.Archive {
+		_, _ = fmt.Fprintf(w, "\n  %sEra:%s pre-Remastered replay timing, so it was matched against the archive\n       catalog, which compares games from before and after 2017 fairly.\n", pal.bold, pal.reset)
+	}
 	renderRegistryLine(w, pal, verb, r)
 	if pass && r.Matches[0].Liquipedia != "" {
 		_, _ = fmt.Fprintf(w, "\n  Liquipedia: %s%s%s\n", pal.cyan, r.Matches[0].Liquipedia, pal.reset)
@@ -335,11 +341,11 @@ func matchTierLine(r playerReport) string {
 		if top.EvidenceN < 3 {
 			return fmt.Sprintf("Only %s keeps this a lead rather than strong; get 3+ games.", gamesPhrase(top.EvidenceN))
 		}
-		if len(r.Matches) > 1 && top.Z-r.Matches[1].Z < verdict.MarginStrong {
-			return "The thin margin over the runner-up keeps this a lead; a real identification pulls away from the field."
-		}
 		return "Worth following up with more games before treating it as an identification."
 	case verdictWeak:
+		if top.SearchFPR <= verdict.FPRLead {
+			return fmt.Sprintf("The score alone would be a lead, but a lead also needs %.1f clear of the runner-up: candidates this close together are what a stranger with a common style looks like.", verdict.MarginLead)
+		}
 		return "That is coin-flip territory, not evidence of anything."
 	}
 	return ""
@@ -440,6 +446,7 @@ func renderRunMeta(w io.Writer, pal palette, extra ...string) {
 type sameReport struct {
 	Tier string `json:"verdict"`
 	scfingerprint.Verdict
+	Archive bool `json:"archive,omitempty"` // compared with the archive model
 }
 
 // renderSameReport writes the human-readable report for a pairwise
@@ -474,6 +481,9 @@ func renderSameReport(w io.Writer, pal palette, verb int, bar string, r sameRepo
 		lines = append(lines, line)
 	}
 	writeBlock(w, pal, "Why:", lines)
+	if r.Archive {
+		_, _ = fmt.Fprintf(w, "\n  %sEra:%s pre-Remastered replay timing on at least one side, so both sides were\n       compared with the archive model.\n", pal.bold, pal.reset)
+	}
 
 	if verb >= 1 {
 		_, _ = fmt.Fprintln(w)

@@ -22,6 +22,12 @@ const (
 	FPRStrong    = 0.01 // 1:N, at or below: the evidence is strong
 	FPRLead      = 0.10 // 1:N, at or below: worth following up
 	MarginStrong = 1.5  // 1:N, z gap to the runner-up that makes a lead-grade rate strong
+	// MarginLead is the z gap to the runner-up below which a 1:N result is
+	// weak whatever its rate: on 459 strangers with no known pro account it
+	// cut lead-or-better false flags from 10 to 2 while losing 1 of 59 real
+	// matches, because a stranger who resembles a crowded style resembles
+	// several catalog entries at once.
+	MarginLead = 1.5
 
 	FPRStrong1v1 = 0.001 // 1:1, at or below: the evidence is strong
 	FPRLead1v1   = 0.01  // 1:1, at or below: worth following up
@@ -30,9 +36,10 @@ const (
 )
 
 // Match makes the call for one player's result list, or None when nothing
-// survived the minZ filter. Strong needs 3+ games and either a strong rate or
-// a lead-grade rate with a decisive margin over the runner-up (when no
-// runner-up survived the filter, the filter threshold is the margin's floor).
+// survived the minZ filter. Anything above weak needs a lead-grade rate and a
+// MarginLead gap over the runner-up; strong also needs 3+ games and either a
+// strong rate or a decisive margin (when no runner-up survived the filter,
+// the filter threshold is the margin's floor).
 func Match(matches []scfingerprint.MatchResult, minZ float64) string {
 	if len(matches) == 0 {
 		return None
@@ -44,6 +51,8 @@ func Match(matches []scfingerprint.MatchResult, minZ float64) string {
 	}
 	switch {
 	case top.SearchFPR > FPRLead:
+		return Weak
+	case margin < MarginLead:
 		return Weak
 	case top.EvidenceN < MinGamesStrong:
 		return Lead

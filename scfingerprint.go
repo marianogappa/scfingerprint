@@ -66,6 +66,15 @@ type PlayerVector struct {
 	Vector   []float64 `json:"vector"`    // raw feature vector for FeatureVersion()
 	Frames   int       `json:"frames"`    // game length in frames
 	CmdCount int       `json:"cmd_count"` // commands issued by this player
+
+	// Archive is true when the replay records commands on even frames only:
+	// a pre-Remastered (pre-2017) game. Score such games against
+	// BuiltinArchiveDataset (or Same with WithArchiveModel), passing
+	// ArchiveVector, and do the same for any modern game mixed in with them.
+	Archive bool `json:"archive,omitempty"`
+	// ArchiveVector is Vector with every command frame rounded down to even,
+	// the only form in which games from both eras are comparable.
+	ArchiveVector []float64 `json:"archive_vector,omitempty"`
 }
 
 // MatchResult is one candidate identity returned by Match or MatchMany.
@@ -118,6 +127,7 @@ type Option func(*options)
 type options struct {
 	minZ     float64   // results below this calibrated z are suppressed
 	registry *Registry // when set, results carry a registry opinion
+	archive  bool      // Same: score with the archive model
 }
 
 func defaultOptions() options {
@@ -128,6 +138,14 @@ func defaultOptions() options {
 // The default (2.0) suppresses noise; set to math.Inf(-1) to see everything.
 func WithMinZ(z float64) Option {
 	return func(o *options) { o.minZ = z }
+}
+
+// WithArchiveModel makes Same score with the archive model, for comparisons
+// that involve a pre-Remastered game (PlayerVector.Archive). Pass
+// ArchiveVector for every game on both sides. MatchMany ignores it: there the
+// dataset decides, via BuiltinArchiveDataset.
+func WithArchiveModel() Option {
+	return func(o *options) { o.archive = true }
 }
 
 // WithRegistry attaches the identity map's opinion to every [MatchResult], as
@@ -159,6 +177,9 @@ func Extract(r *Replay) ([]PlayerVector, error) {
 			Vector:   pf.Vector,
 			Frames:   pf.Frames,
 			CmdCount: pf.CmdCount,
+
+			Archive:       pf.Archive,
+			ArchiveVector: pf.ArchiveVector,
 		}
 	}
 	return out, nil

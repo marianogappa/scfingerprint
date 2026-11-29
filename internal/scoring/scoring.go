@@ -62,6 +62,15 @@ func NewFromEmbedded() (*Scorer, error) {
 	return New(a)
 }
 
+// NewFromEmbeddedArchive builds a Scorer from the compiled-in archive model.
+func NewFromEmbeddedArchive() (*Scorer, error) {
+	a, err := model.LoadEmbeddedArchive()
+	if err != nil {
+		return nil, err
+	}
+	return New(a)
+}
+
 // IsSynthetic reports whether the underlying model artifact was trained on
 // synthetic data. Scores from a synthetic model lack real-world meaning.
 func (s *Scorer) IsSynthetic() bool { return s.artifact.IsSynthetic() }

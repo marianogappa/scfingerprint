@@ -17,9 +17,19 @@ import (
 //go:embed artifact.json
 var embeddedArtifact []byte
 
+//go:embed artifact_archive.json
+var embeddedArchiveArtifact []byte
+
 // LoadEmbedded returns the compiled-in model artifact.
 func LoadEmbedded() (*Artifact, error) {
 	return Load(embeddedArtifact)
+}
+
+// LoadEmbeddedArchive returns the compiled-in archive model: the same corpus
+// trained on archive vectors (frames rounded to even), for scoring
+// pre-Remastered replays.
+func LoadEmbeddedArchive() (*Artifact, error) {
+	return Load(embeddedArchiveArtifact)
 }
 
 // Load parses and validates a model artifact from JSON bytes.

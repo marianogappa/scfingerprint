@@ -110,7 +110,7 @@ func Enroll(games []PlayerGame, meta Meta) (*Fingerprint, error) {
 	}
 	fp := fingerprint.New(toInnerMeta(meta))
 	for _, g := range games {
-		vec, race, err := resolveVector(g)
+		vec, race, err := resolveVector(g, false)
 		if err != nil {
 			return nil, err
 		}

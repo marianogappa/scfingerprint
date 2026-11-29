@@ -83,6 +83,7 @@ func main() {
 	replaysDir := flag.String("replays-dir", "corpus", "base directory containing replays/ subdirectory")
 	out := flag.String("out", "", "output CSV path (default: stdout)")
 	workers := flag.Int("workers", runtime.NumCPU(), "parallel extraction workers")
+	flag.BoolVar(&archiveVectors, "archive", false, "write each player's archive vector (frames rounded to even), the input to the archive model")
 	flag.Parse()
 
 	featNamesTop, err := features.FeatureNames(features.Version)
@@ -323,6 +324,18 @@ func matchByNameSet(names map[string]bool, pfs []features.PlayerFeatures) (featu
 	return features.PlayerFeatures{}, false
 }
 
+// archiveVectors selects PlayerFeatures.ArchiveVector over Vector, so the
+// same corpus can train the archive model that pre-Remastered replays are
+// scored against.
+var archiveVectors bool
+
+func vectorOf(pf features.PlayerFeatures) []float64 {
+	if archiveVectors {
+		return pf.ArchiveVector
+	}
+	return pf.Vector
+}
+
 func makeCSVRow(row replayRow, pf features.PlayerFeatures) csvRow {
 	ts := time.Unix(row.Timestamp/1000, 0).UTC()
 	return csvRow{
@@ -334,7 +347,7 @@ func makeCSVRow(row replayRow, pf features.PlayerFeatures) csvRow {
 		startTime:   ts.Format("2006-01-02T15:04:05"),
 		durationMin: float64(row.Duration) / 60.0,
 		numHumans:   2,
-		vector:      pf.Vector,
+		vector:      vectorOf(pf),
 	}
 }
 
@@ -509,7 +522,7 @@ func extractDir(root string, workers int, minGameMin float64, only1v1 bool) []cs
 					startTime:   startTime,
 					durationMin: durationMin,
 					numHumans:   len(pfs),
-					vector:      pf.Vector,
+					vector:      vectorOf(pf),
 				})
 			}
 

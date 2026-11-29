@@ -93,10 +93,12 @@ func info() (any, error) {
 }
 
 type parsedPlayer struct {
-	ID     byte      `json:"id"`
-	Name   string    `json:"name"`
-	Race   string    `json:"race"`
-	Vector []float64 `json:"vector"`
+	ID            byte      `json:"id"`
+	Name          string    `json:"name"`
+	Race          string    `json:"race"`
+	Vector        []float64 `json:"vector"`
+	ArchiveVector []float64 `json:"archive_vector"`
+	Archive       bool      `json:"archive"`
 }
 
 type parseOut struct {
@@ -143,7 +145,7 @@ func parse(args []js.Value) (any, error) {
 	// participants lets the page count it once however many copies arrive.
 	out.GameKey = fmt.Sprintf("%d|%s|%v", r.Header.StartTime.Unix(), r.Header.Map, out.Humans)
 	for _, v := range vecs {
-		out.Players = append(out.Players, parsedPlayer{ID: v.PlayerID, Name: v.Name, Race: v.Race, Vector: v.Vector})
+		out.Players = append(out.Players, parsedPlayer{ID: v.PlayerID, Name: v.Name, Race: v.Race, Vector: v.Vector, ArchiveVector: v.ArchiveVector, Archive: v.Archive})
 	}
 	return out, nil
 }
@@ -159,8 +161,10 @@ func stripColors(s string) string {
 }
 
 type gameIn struct {
-	Vector []float64 `json:"vector"`
-	Race   string    `json:"race"`
+	Vector        []float64 `json:"vector"`
+	ArchiveVector []float64 `json:"archive_vector"`
+	Archive       bool      `json:"archive"`
+	Race          string    `json:"race"`
 }
 
 type candidate struct {
@@ -178,14 +182,13 @@ type identifyOut struct {
 	Candidates []candidate `json:"candidates"`
 }
 
-// Why a result stopped at lead, so the page can explain it without naming
-// the near miss.
-const (
-	reasonBar    = "bar"    // the closest identity's crowded style demands more
-	reasonMargin = "margin" // the top candidates are too close to call
-)
+// reasonBar says why a result stopped at lead, so the page can explain it
+// without naming the near miss. With the page's 3-game minimum and the
+// runner-up gap a lead already needs, the identity bar is the only thing left
+// that can hold a result at lead.
+const reasonBar = "bar"
 
-func decodeGames(s string) ([]scfingerprint.PlayerGame, error) {
+func decodeGames(s string) ([]gameIn, error) {
 	var in []gameIn
 	if err := json.Unmarshal([]byte(s), &in); err != nil {
 		return nil, err
@@ -193,24 +196,64 @@ func decodeGames(s string) ([]scfingerprint.PlayerGame, error) {
 	if len(in) < minGamesPerSide {
 		return nil, fmt.Errorf("need at least %d games, got %d", minGamesPerSide, len(in))
 	}
-	games := make([]scfingerprint.PlayerGame, len(in))
-	for i, g := range in {
-		games[i] = scfingerprint.PlayerGame{Vector: g.Vector, Race: g.Race}
-	}
-	return games, nil
+	return in, nil
 }
 
-func identify(games []scfingerprint.PlayerGame) (identifyOut, error) {
-	matches, err := scfingerprint.MatchMany(games, db, scfingerprint.WithMinZ(minZ))
+// anyArchive reports whether any game is pre-Remastered, which moves every
+// game in the comparison to the archive model.
+func anyArchive(sets ...[]gameIn) bool {
+	for _, in := range sets {
+		for _, g := range in {
+			if g.Archive {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func toGames(in []gameIn, archive bool) []scfingerprint.PlayerGame {
+	games := make([]scfingerprint.PlayerGame, len(in))
+	for i, g := range in {
+		v := g.Vector
+		if archive {
+			v = g.ArchiveVector
+		}
+		games[i] = scfingerprint.PlayerGame{Vector: v, Race: g.Race}
+	}
+	return games
+}
+
+// archiveDB is loaded on first use: most visitors never upload an old replay.
+var archiveDB *scfingerprint.Dataset
+
+func catalogFor(archive bool) (*scfingerprint.Dataset, error) {
+	if !archive {
+		return db, nil
+	}
+	if archiveDB == nil {
+		d, err := scfingerprint.BuiltinArchiveDataset(scfingerprint.ConfidenceHigh)
+		if err != nil {
+			return nil, err
+		}
+		archiveDB = d
+	}
+	return archiveDB, nil
+}
+
+func identify(in []gameIn, archive bool) (identifyOut, error) {
+	cat, err := catalogFor(archive)
+	if err != nil {
+		return identifyOut{}, err
+	}
+	games := toGames(in, archive)
+	matches, err := scfingerprint.MatchMany(games, cat, scfingerprint.WithMinZ(minZ))
 	if err != nil {
 		return identifyOut{}, err
 	}
 	out := identifyOut{Verdict: verdict.Match(matches, minZ), Games: len(games), Candidates: []candidate{}}
 	if out.Verdict == verdict.Lead {
-		out.Reason = reasonMargin
-		if !matches[0].ClearsIdentityBar {
-			out.Reason = reasonBar
-		}
+		out.Reason = reasonBar
 	}
 	for _, m := range matches {
 		out.Candidates = append(out.Candidates, candidate{
@@ -225,11 +268,11 @@ func identify(games []scfingerprint.PlayerGame) (identifyOut, error) {
 }
 
 func identifyJS(args []js.Value) (any, error) {
-	games, err := decodeGames(args[0].String())
+	in, err := decodeGames(args[0].String())
 	if err != nil {
 		return nil, err
 	}
-	return identify(games)
+	return identify(in, anyArchive(in))
 }
 
 type sameOut struct {
@@ -254,19 +297,24 @@ func sameJS(args []js.Value) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("set B: %w", err)
 	}
-	v, err := scfingerprint.Same(a, b)
+	archive := anyArchive(a, b)
+	var opts []scfingerprint.Option
+	if archive {
+		opts = append(opts, scfingerprint.WithArchiveModel())
+	}
+	v, err := scfingerprint.Same(toGames(a, archive), toGames(b, archive), opts...)
 	if err != nil {
 		return nil, err
 	}
 	out := sameOut{Verdict: verdict.Same(v.FPR, v.EvidenceN), Z: v.Z, FPR: v.FPR, Games: v.GamesA + v.GamesB}
-	if out.A, err = identify(a); err != nil {
+	if out.A, err = identify(a, archive); err != nil {
 		return nil, err
 	}
-	if out.B, err = identify(b); err != nil {
+	if out.B, err = identify(b, archive); err != nil {
 		return nil, err
 	}
 	if out.Verdict == verdict.Strong {
-		both, err := identify(append(append([]scfingerprint.PlayerGame{}, a...), b...))
+		both, err := identify(append(append([]gameIn{}, a...), b...), archive)
 		if err != nil {
 			return nil, err
 		}

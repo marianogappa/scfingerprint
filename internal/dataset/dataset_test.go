@@ -2,6 +2,7 @@ package dataset
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -159,5 +160,29 @@ func TestLiquipediaLinksMatchIdentities(t *testing.T) {
 		if got := byID[pid].Liquipedia; got != url {
 			t.Errorf("identity %q loaded liquipedia %q, want %q", pid, got, url)
 		}
+	}
+}
+
+func TestArchiveCatalogMirrorsModern(t *testing.T) {
+	modern, _, err := LoadEmbeddedCatalog(CatalogModern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, _, err := LoadEmbeddedCatalog(CatalogArchive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := func(xs []Identity) []string {
+		out := make([]string, len(xs))
+		for i, x := range xs {
+			out[i] = x.ID
+		}
+		return out
+	}
+	if got, want := ids(archive), ids(modern); !slices.Equal(got, want) {
+		t.Errorf("archive catalog identities %v differ from modern %v; regenerate both from the same corpus", got, want)
+	}
+	if _, err := NewArchiveDataset(ConfidenceHigh); err != nil {
+		t.Fatal(err)
 	}
 }
