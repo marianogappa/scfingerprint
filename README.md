@@ -358,37 +358,33 @@ scfingerprint same --a account-one/ --name-a JSA_Larva --b account-two/ --name-b
 
 ```json
 {
- "verdict": "strong",
- "z": 4.932859790149249,
+ "verdict": "lead",
  "cosine": 0.9056169584593489,
+ "z": 4.93,
  "evidence_n": 6,
  "games_a": 6,
  "games_b": 6,
- "operating_points": {
-  "fpr_1e2": true,
-  "fpr_1e3": true,
-  "fpr_1e4": false
- },
- "fpr": 0.0010000000000000009,
+ "fpr": 0.00006,
  "model_is_synthetic": false
 }
 ```
 
-- `verdict` — the call: `strong`, `lead`, `weak` or `none`. Same tiers as the
-  human output and the exit code.
+- `verdict` — the call: `lead`, `weak` or `none` (a direct comparison is never
+  `strong`). Same tiers as the human output and the exit code.
 - `evidence_n` — games on the smaller side, the evidence that limits the call.
   `games_a` / `games_b` are each side's count.
-- `operating_points` — which strictness bars this result cleared. `fpr_1e3: true`
-  means "a stranger clears this bar only 1 time in 1,000".
-- `fpr` — the strictest bar it cleared, as a number. `1.0` means none.
+- `fpr` — how often two different ladder players score this high, measured on
+  real opponents. `1.0` means too common to quote.
 - `model_is_synthetic` — should always be `false`. If it is ever `true`, the
   scores are meaningless test data and the tool will shout at you.
 
 For `match`, each report carries the `file` it came from plus per-candidate
-`search_fpr` and `catalog_size`. `search_fpr` is the honest one to show a
-person: it accounts for the fact that comparing against 68 players gives 68
-chances to get lucky, so it is always worse than the per-comparison
-`operating_points`.
+`search_fpr` and `catalog_size`. `search_fpr` is how often a player who is not
+in the catalog scores this high against someone in it, measured on thousands of
+ladder accounts.
+
+Bots are refused: a player most of whose games no human hand could produce
+gets an error instead of a match, the same test screpdb uses for its bot badge.
 
 </details>
 
@@ -677,10 +673,10 @@ Store `scf.FeatureVersion()` next to any cached vector and re-extract when it
 changes. `scf.ModelTag()` identifies the trained model, for invalidating
 anything derived from scores.
 
-Every result carries a calibrated z-score, an evidence count, and the operating
-points it clears — never a bare boolean. **For anything shown to a user, read
-`SearchFPR`, not `OperatingPoints`:** `Match` is a 1-against-many sweep, and
-per-comparison error rates overstate confidence at catalog scale.
+Every result carries a similarity, an evidence count and `SearchFPR`, the
+measured rate at which players who are not in the catalog score that high —
+never a bare boolean. A bot player is refused with `scf.ErrBotPlayer`; pass
+`PlayerVector.Bot` on as `PlayerGame.Bot` when you cache vectors.
 
 Before trusting that two accounts are one person, check
 `fp.SelfConsistencyGate()` (does this enrollment look like a single human?) and

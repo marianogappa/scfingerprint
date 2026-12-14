@@ -152,7 +152,7 @@ class ReplaySet {
     const whys = this.evaluate();
     return this.rows.filter((_, i) => !whys[i]).map((r) => {
       const p = r.players.find((x) => x.id === r.choice);
-      return { vector: p.vector, archive_vector: p.archive_vector, archive: p.archive, race: p.race };
+      return { vector: p.vector, archive_vector: p.archive_vector, archive: p.archive, race: p.race, bot: !!p.bot };
     });
   }
 
@@ -235,17 +235,23 @@ async function filesFromDrop(dt) {
 // ---- Rendering results. Names appear only on a strong verdict: a lead
 // ---- carries no name, because a named near-miss is what people repeat.
 
+const BOT_BLOCK = {
+  tone: "neutral",
+  kicker: "Bot",
+  title: "These games were played by a bot",
+  lines: ["Most of these games show input no human hand can produce, so we don't compare them with anyone."],
+};
+
 function catalogBlock(res) {
   const top = res.candidates[0];
+  if (res.verdict === "bot") return BOT_BLOCK;
   if (res.verdict === "strong") {
     return {
       tone: "good",
       kicker: "Strong match",
       title: ["Plays like ", el("strong", {}, top.label)],
       lines: [
-        top.search_fpr <= 0.01
-          ? `Based on ${res.games} games. A random player's games would score this close to someone in the catalog less than 1 in ${oneIn(Math.max(top.search_fpr, 1e-4))} times.`
-          : `Based on ${res.games} games, which point to ${top.label} far more than to anyone else in the catalog.`,
+        `Based on ${res.games} games. A random ladder player's games score this close to someone in the catalog about 1 in ${oneIn(top.search_fpr)} times.`,
         top.liquipedia ? el("span", {}, "Liquipedia: ", el("a", { href: top.liquipedia, target: "_blank", rel: "noopener" }, top.label)) : null,
       ],
       details: candidatesTable(res.candidates.slice(0, 5)),
@@ -271,14 +277,14 @@ function catalogBlock(res) {
 }
 
 const LEAD_REASON = {
-  bar: "The closest catalogued player has a common style, so naming them takes more evidence.",
+  few_games: "Some games were left out as bot games, which leaves too few to name anyone.",
 };
 
 function candidatesTable(cands) {
   return el("details", {}, el("summary", {}, "Numbers"),
     el("table", {},
-      el("tr", {}, el("th", {}, "Player"), el("th", {}, "z"), el("th", {}, "Chance a stranger scores this high")),
-      cands.map((c) => el("tr", {}, el("td", {}, c.label), el("td", {}, c.z.toFixed(2)),
+      el("tr", {}, el("th", {}, "Player"), el("th", {}, "Similarity"), el("th", {}, "Chance a stranger scores this high")),
+      cands.map((c) => el("tr", {}, el("td", {}, c.label), el("td", {}, c.cosine.toFixed(3)),
         el("td", {}, c.search_fpr >= 1 ? "not rare" : `${(c.search_fpr * 100).toFixed(2)}%`)))));
 }
 
@@ -296,20 +302,16 @@ function renderError(target, err) {
 }
 
 function sameBlock(res) {
-  if (res.verdict === "strong") {
-    return {
-      tone: "good",
-      kicker: "Same player",
-      title: "Both sets were played by the same person",
-      lines: [`Based on ${res.games} games. Two different players match this closely less than 1 in ${oneIn(Math.max(res.fpr, 1e-4))} times.`],
-    };
-  }
+  if (res.verdict === "bot") return { ...BOT_BLOCK, title: "At least one set was played by a bot" };
   if (res.verdict === "lead") {
     return {
       tone: "warn",
-      kicker: "Inconclusive",
-      title: "Possibly the same person",
-      lines: [`Based on ${res.games} games. The sets resemble each other, but not enough to be sure. Add more games to both sides.`],
+      kicker: "Possibly the same player",
+      title: "The two sets play very much alike",
+      lines: [
+        `Based on ${res.games} games. Two different players match this closely about 1 in ${oneIn(res.fpr)} times.`,
+        "Ordinary players resemble each other far more often than they resemble a pro, so this can't confirm it on its own. Treat it as a lead.",
+      ],
     };
   }
   return {

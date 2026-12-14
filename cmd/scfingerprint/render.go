@@ -29,7 +29,11 @@ const (
 	verdictStrong = verdict.Strong
 )
 
+// verdictBot marks a player refused because their games are a bot's.
+const verdictBot = "bot"
+
 var verdictRank = map[string]int{
+	verdictBot:    0,
 	verdictNone:   0,
 	verdictWeak:   1,
 	verdictLead:   2,
@@ -200,6 +204,10 @@ func renderMatchReport(w io.Writer, pal palette, verb int, bar string, r playerR
 	// The wording scales with the confidence: only a strong verdict earns
 	// "is"; a lead only "looks like", per docs/METHODOLOGY.md.
 	switch {
+	case r.Verdict == verdictBot:
+		_, _ = fmt.Fprintf(w, "%s%s✗ BOT:%s %s plays like a bot, so they were not compared with anyone\n",
+			pal.bold, pal.red, pal.reset, pal.name(r.Player))
+		return
 	case pass && r.Verdict == verdictStrong:
 		_, _ = fmt.Fprintf(w, "%s%s✓ MATCH:%s %s is %s\n",
 			pal.bold, pal.green, pal.reset, pal.name(r.Player), pal.name(r.Matches[0].Label))
@@ -306,14 +314,14 @@ func matchWhyLines(r playerReport) []string {
 	switch {
 	case len(r.Matches) > 1 && r.Verdict == verdictWeak:
 		next := r.Matches[1]
-		lines = append(lines, fmt.Sprintf("the best candidate (%s, %.2f) is only %.2f clear of the next one (%s, %.2f),",
-			top.Label, top.Z, top.Z-next.Z, next.Label, next.Z))
+		lines = append(lines, fmt.Sprintf("the best candidate (%s, cosine %.3f) is followed by %s (cosine %.3f),",
+			top.Label, top.Cosine, next.Label, next.Cosine))
 	case len(r.Matches) > 1:
 		next := r.Matches[1]
-		lines = append(lines, fmt.Sprintf("%s scored %.2f, which is %.2f clear of the next candidate (%s, %.2f).",
-			top.Label, top.Z, top.Z-next.Z, next.Label, next.Z))
+		lines = append(lines, fmt.Sprintf("%s scored cosine %.3f; the next candidate (%s) scored %.3f.",
+			top.Label, top.Cosine, next.Label, next.Cosine))
 	default:
-		lines = append(lines, fmt.Sprintf("%s scored %.2f, and no other candidate cleared the reporting threshold.", top.Label, top.Z))
+		lines = append(lines, fmt.Sprintf("%s scored cosine %.3f, and no other candidate cleared the reporting threshold.", top.Label, top.Cosine))
 	}
 	continuesClause := r.Verdict == verdictWeak && len(r.Matches) > 1
 	lines = append(lines, strangerLine(top.SearchFPR, fmt.Sprintf("against a %d-player catalog", top.CatalogSize), continuesClause))
@@ -328,25 +336,14 @@ func matchTierLine(r playerReport) string {
 	top := r.Matches[0]
 	switch r.Verdict {
 	case verdictStrong:
-		switch {
-		case top.SearchFPR <= verdict.FPRStrong:
-			return fmt.Sprintf("%d games agreeing at that rate is what makes this strong. Still confirm by hand before acting on it.", top.EvidenceN)
-		case len(r.Matches) > 1:
-			return fmt.Sprintf("%d games agreeing while pulling %.2f z clear of the field is what makes this strong. Still confirm by hand before acting on it.",
-				top.EvidenceN, top.Z-r.Matches[1].Z)
-		default:
-			return fmt.Sprintf("%d games agreeing with no rival candidate in sight is what makes this strong. Still confirm by hand before acting on it.", top.EvidenceN)
-		}
+		return fmt.Sprintf("%d games agreeing at that rate is what makes this strong. Still confirm by hand before acting on it.", top.EvidenceN)
 	case verdictLead:
 		if top.EvidenceN < 3 {
 			return fmt.Sprintf("Only %s keeps this a lead rather than strong; get 3+ games.", gamesPhrase(top.EvidenceN))
 		}
 		return "Worth following up with more games before treating it as an identification."
 	case verdictWeak:
-		if top.SearchFPR <= verdict.FPRLead {
-			return fmt.Sprintf("The score alone would be a lead, but a lead also needs %.1f clear of the runner-up: candidates this close together are what a stranger with a common style looks like.", verdict.MarginLead)
-		}
-		return "That is coin-flip territory, not evidence of anything."
+		return fmt.Sprintf("A claim needs strangers to reach the score less than %s times; this is not evidence of anything.", oddsPhrase(verdict.FPRClaim))
 	}
 	return ""
 }
@@ -357,28 +354,21 @@ func strangerLine(fpr float64, scope string, asClause bool) string {
 	switch {
 	case fpr >= 1:
 		if asClause {
-			return "and that score clears no operating point; a stranger reaches it routinely."
+			return "and strangers reach that score routinely."
 		}
-		return "That score clears no operating point; a stranger reaches it routinely."
+		return "Strangers reach that score routinely."
 	case fpr <= 0:
-		return fmt.Sprintf("A stranger essentially never reaches this score (better than 1 in 100,000) %s.", scope)
 	case asClause:
 		return fmt.Sprintf("and a stranger reaches that score roughly %s times %s.", oddsPhrase(fpr), scope)
-	default:
-		return fmt.Sprintf("A stranger reaches this score about %s times %s.", oddsPhrase(fpr), scope)
 	}
+	return fmt.Sprintf("A stranger reaches this score about %s times %s.", oddsPhrase(fpr), scope)
 }
 
 // sameTierLine explains what pins a 1:1 verdict to its tier.
-func sameTierLine(tier string, evidenceN int) string {
+func sameTierLine(tier string, _ int) string {
 	switch tier {
-	case verdictStrong:
-		return fmt.Sprintf("%d+ games on each side agreeing at that rate is what makes this strong rather than a lead. Still confirm by hand before acting on it.", evidenceN)
 	case verdictLead:
-		if evidenceN < verdict.MinGamesStrong {
-			return fmt.Sprintf("Only %s on the smaller side keeps this a lead rather than strong; get 3+ games on each side.", gamesPhrase(evidenceN))
-		}
-		return "For a direct comparison the strong bar is 1 in 1,000; this is a lead worth following up."
+		return "A direct comparison is never strong: two ordinary players resemble each other far more often than one resembles a pro. Treat this as a lead to confirm another way."
 	case verdictWeak:
 		return "That is coin-flip territory, not evidence of anything."
 	default:
@@ -474,8 +464,8 @@ func renderSameReport(w io.Writer, pal palette, verb int, bar string, r sameRepo
 	_, _ = fmt.Fprintf(w, "  Confidence: %s%s%s%s (%s)\n\n",
 		pal.bold, pal.tier(r.Tier), r.Tier, pal.reset, gamesPhrase(r.EvidenceN))
 	lines := []string{
-		fmt.Sprintf("the pair scored z=%.2f (cosine %.3f) on %d + %d games; only the smaller side's %s counts as evidence.", r.Z, r.Cosine, r.GamesA, r.GamesB, gamesCount(r.EvidenceN)),
-		strangerLine(r.FPR, "in a direct 1:1 comparison", false),
+		fmt.Sprintf("the pair scored cosine %.3f on %d + %d games; only the smaller side's %s counts as evidence.", r.Cosine, r.GamesA, r.GamesB, gamesCount(r.EvidenceN)),
+		strangerLine(r.FPR, "for two different players", false),
 	}
 	if line := sameTierLine(r.Tier, r.EvidenceN); line != "" {
 		lines = append(lines, line)
@@ -487,16 +477,7 @@ func renderSameReport(w io.Writer, pal palette, verb int, bar string, r sameRepo
 
 	if verb >= 1 {
 		_, _ = fmt.Fprintln(w)
-		_, _ = fmt.Fprintf(w, "  Z: %.2f  Cosine: %.3f  Evidence: %s (%d + %d)\n", r.Z, r.Cosine, gamesCount(r.EvidenceN), r.GamesA, r.GamesB)
-		_, _ = fmt.Fprint(w, "  Operating points:")
-		for _, name := range []string{"fpr_1e2", "fpr_1e3", "fpr_1e4"} {
-			mark := "✗"
-			if r.OperatingPoints[name] {
-				mark = "✓"
-			}
-			_, _ = fmt.Fprintf(w, "  %s %s", name, mark)
-		}
-		_, _ = fmt.Fprintln(w)
+		_, _ = fmt.Fprintf(w, "  Z: %.2f  Cosine: %.3f  FPR: %.4g  Evidence: %s (%d + %d)\n", r.Z, r.Cosine, r.FPR, gamesCount(r.EvidenceN), r.GamesA, r.GamesB)
 	}
 	if verb >= 2 {
 		renderRunMeta(w, pal)

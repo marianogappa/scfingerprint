@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"math"
@@ -123,7 +124,7 @@ func cmdMatch(args []string) int {
 		games := make([]scfingerprint.PlayerGame, len(sel))
 		files := make([]string, len(sel))
 		for i, o := range sel {
-			games[i] = scfingerprint.PlayerGame{Vector: o.vector(archive), Race: o.pf.Race, Toon: o.pf.Name}
+			games[i] = scfingerprint.PlayerGame{Vector: o.vector(archive), Race: o.pf.Race, Toon: o.pf.Name, Bot: o.pf.Bot}
 			files[i] = o.file
 		}
 		db, err := libs.forEra(archive)
@@ -131,6 +132,7 @@ func cmdMatch(args []string) int {
 			return fail(err)
 		}
 		results, err := scfingerprint.MatchMany(games, db, append(matchOpts, scfingerprint.WithMinZ(*minZ))...)
+		v, err := matchVerdict(results, err, *minZ)
 		if err != nil {
 			return fail(err)
 		}
@@ -138,7 +140,7 @@ func cmdMatch(args []string) int {
 		if label == "" {
 			label = sel[0].pf.Name
 		}
-		r := playerReport{Player: label, Games: len(sel), Verdict: reportVerdict(results, *minZ), Matches: results, Archive: archive}
+		r := playerReport{Player: label, Games: len(sel), Verdict: v, Matches: results, Archive: archive}
 		r.setFiles(files)
 		reports = append(reports, r)
 	} else {
@@ -150,12 +152,13 @@ func cmdMatch(args []string) int {
 				return fail(err)
 			}
 			results, err := scfingerprint.MatchMany(
-				[]scfingerprint.PlayerGame{{Vector: o.vector(archive), Race: o.pf.Race, Toon: o.pf.Name}},
+				[]scfingerprint.PlayerGame{{Vector: o.vector(archive), Race: o.pf.Race, Toon: o.pf.Name, Bot: o.pf.Bot}},
 				db, append(matchOpts, scfingerprint.WithMinZ(*minZ))...)
+			v, err := matchVerdict(results, err, *minZ)
 			if err != nil {
 				return fail(err)
 			}
-			r := playerReport{Player: o.pf.Name, Games: 1, Verdict: reportVerdict(results, *minZ), Matches: results, Archive: archive}
+			r := playerReport{Player: o.pf.Name, Games: 1, Verdict: v, Matches: results, Archive: archive}
 			r.setFiles([]string{o.file})
 			reports = append(reports, r)
 		}
@@ -212,6 +215,18 @@ func (l *eraLibs) forEra(archive bool) (*scfingerprint.Dataset, error) {
 
 func reportVerdict(matches []scfingerprint.MatchResult, minZ float64) string {
 	return verdict.Match(matches, minZ)
+}
+
+// matchVerdict turns a refused bot into its own verdict rather than an error,
+// so one bot in a replay does not stop the other players being matched.
+func matchVerdict(matches []scfingerprint.MatchResult, err error, minZ float64) (string, error) {
+	if errors.Is(err, scfingerprint.ErrBotPlayer) {
+		return verdictBot, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return reportVerdict(matches, minZ), nil
 }
 
 func cmdSame(args []string) int {
@@ -274,7 +289,7 @@ func cmdSame(args []string) int {
 	toGames := func(sel []gameObs) []scfingerprint.PlayerGame {
 		games := make([]scfingerprint.PlayerGame, len(sel))
 		for i, o := range sel {
-			games[i] = scfingerprint.PlayerGame{Vector: o.vector(archive), Race: o.pf.Race, Toon: o.pf.Name}
+			games[i] = scfingerprint.PlayerGame{Vector: o.vector(archive), Race: o.pf.Race, Toon: o.pf.Name, Bot: o.pf.Bot}
 		}
 		return games
 	}
@@ -348,7 +363,7 @@ func cmdEnroll(args []string) int {
 
 	games := make([]scfingerprint.PlayerGame, len(sel))
 	for i, o := range sel {
-		games[i] = scfingerprint.PlayerGame{Vector: o.pf.Vector, Race: o.pf.Race}
+		games[i] = scfingerprint.PlayerGame{Vector: o.pf.Vector, Race: o.pf.Race, Bot: o.pf.Bot}
 	}
 	fp, err := scfingerprint.Enroll(games, scfingerprint.Meta{Label: *label})
 	if err != nil {

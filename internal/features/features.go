@@ -12,6 +12,7 @@ import (
 
 	"github.com/icza/screp/rep"
 	"github.com/icza/screp/repparser"
+	"github.com/marianogappa/scfingerprint/internal/botdetect"
 )
 
 // Version is the current feature schema version. Vectors from different
@@ -49,6 +50,9 @@ type PlayerFeatures struct {
 	Version  int // feature schema version
 	Frames   int // game length in frames
 	CmdCount int // commands issued by this player
+	// Bot is true when this player's commands are ones no human hand can
+	// produce (see the botdetect package).
+	Bot bool
 }
 
 // Option customizes extraction eligibility thresholds.
@@ -133,6 +137,7 @@ func Extract(r *rep.Replay, opts ...Option) ([]PlayerFeatures, error) {
 		}
 	}
 	archive := IsArchiveTiming(humanCmds, oddCmds)
+	bots := botdetect.Detect(r.Commands.Cmds, int32(r.Header.Frames))
 
 	gameFrames := int(r.Header.Frames)
 	var out []PlayerFeatures
@@ -151,6 +156,7 @@ func Extract(r *rep.Replay, opts ...Option) ([]PlayerFeatures, error) {
 			Version:       Version,
 			Frames:        gameFrames,
 			CmdCount:      int(a.total),
+			Bot:           bots[id] != 0,
 		})
 	}
 	return out, nil

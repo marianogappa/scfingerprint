@@ -103,20 +103,30 @@ func (f *Fingerprint) SelfConsistencyGate() (float64, error) {
 	return hygiene.SelfConsistencyGate(f.inner, s, hygiene.DefaultThresholds())
 }
 
-// Enroll builds a fingerprint from one or more observed games.
+// Enroll builds a fingerprint from one or more observed games. Bot games are
+// left out, and a player most of whose games are a bot's is refused with
+// ErrBotPlayer.
 func Enroll(games []PlayerGame, meta Meta) (*Fingerprint, error) {
 	if len(games) == 0 {
 		return nil, fmt.Errorf("scfingerprint: no games to enroll")
 	}
 	fp := fingerprint.New(toInnerMeta(meta))
+	bots := 0
 	for _, g := range games {
-		vec, race, err := resolveVector(g, false)
+		vec, race, bot, err := resolveVector(g, false)
 		if err != nil {
 			return nil, err
+		}
+		if bot {
+			bots++
+			continue
 		}
 		if err := fp.Add(vec, race); err != nil {
 			return nil, err
 		}
+	}
+	if bots*2 >= len(games) {
+		return nil, ErrBotPlayer
 	}
 	return &Fingerprint{inner: fp}, nil
 }

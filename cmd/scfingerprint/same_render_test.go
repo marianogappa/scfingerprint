@@ -26,7 +26,7 @@ func TestSameReportCountsTheSmallerSide(t *testing.T) {
 	}{
 		{
 			name: "1 vs many", gamesA: 1, gamesB: 65,
-			want:    []string{"Confidence: lead (1 game of evidence)", "on 1 + 65 games", "Only 1 game of evidence on the smaller side keeps this a lead", "Evidence: 1 game (1 + 65)"},
+			want:    []string{"Confidence: lead (1 game of evidence)", "on 1 + 65 games", "A direct comparison is never strong", "Evidence: 1 game (1 + 65)"},
 			notWant: []string{"66", "Confidence: strong", "makes this strong"},
 		},
 		{
@@ -36,8 +36,8 @@ func TestSameReportCountsTheSmallerSide(t *testing.T) {
 		},
 		{
 			name: "many vs many", gamesA: 6, gamesB: 20,
-			want:    []string{"Confidence: strong (6 games of evidence)", "on 6 + 20 games", "6+ games on each side agreeing"},
-			notWant: []string{"26"},
+			want:    []string{"Confidence: lead (6 games of evidence)", "on 6 + 20 games"},
+			notWant: []string{"26", "Confidence: strong"},
 		},
 	}
 	for _, c := range cases {

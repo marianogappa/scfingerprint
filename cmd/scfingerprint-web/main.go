@@ -9,6 +9,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"syscall/js"
@@ -99,6 +100,7 @@ type parsedPlayer struct {
 	Vector        []float64 `json:"vector"`
 	ArchiveVector []float64 `json:"archive_vector"`
 	Archive       bool      `json:"archive"`
+	Bot           bool      `json:"bot,omitempty"`
 }
 
 type parseOut struct {
@@ -145,7 +147,7 @@ func parse(args []js.Value) (any, error) {
 	// participants lets the page count it once however many copies arrive.
 	out.GameKey = fmt.Sprintf("%d|%s|%v", r.Header.StartTime.Unix(), r.Header.Map, out.Humans)
 	for _, v := range vecs {
-		out.Players = append(out.Players, parsedPlayer{ID: v.PlayerID, Name: v.Name, Race: v.Race, Vector: v.Vector, ArchiveVector: v.ArchiveVector, Archive: v.Archive})
+		out.Players = append(out.Players, parsedPlayer{ID: v.PlayerID, Name: v.Name, Race: v.Race, Vector: v.Vector, ArchiveVector: v.ArchiveVector, Archive: v.Archive, Bot: v.Bot})
 	}
 	return out, nil
 }
@@ -165,14 +167,14 @@ type gameIn struct {
 	ArchiveVector []float64 `json:"archive_vector"`
 	Archive       bool      `json:"archive"`
 	Race          string    `json:"race"`
+	Bot           bool      `json:"bot"`
 }
 
 type candidate struct {
 	Label      string  `json:"label"`
 	Liquipedia string  `json:"liquipedia,omitempty"`
-	Z          float64 `json:"z"`
+	Cosine     float64 `json:"cosine"`
 	SearchFPR  float64 `json:"search_fpr"`
-	ClearsBar  bool    `json:"clears_bar"`
 }
 
 type identifyOut struct {
@@ -182,11 +184,13 @@ type identifyOut struct {
 	Candidates []candidate `json:"candidates"`
 }
 
-// reasonBar says why a result stopped at lead, so the page can explain it
-// without naming the near miss. With the page's 3-game minimum and the
-// runner-up gap a lead already needs, the identity bar is the only thing left
-// that can hold a result at lead.
-const reasonBar = "bar"
+// reasonFewGames says why a result stopped at lead, so the page can explain it
+// without naming the near miss: bot games were left out, leaving fewer than
+// the games a strong call needs.
+const reasonFewGames = "few_games"
+
+// verdictBot is reported instead of any match when the games are a bot's.
+const verdictBot = "bot"
 
 func decodeGames(s string) ([]gameIn, error) {
 	var in []gameIn
@@ -219,7 +223,7 @@ func toGames(in []gameIn, archive bool) []scfingerprint.PlayerGame {
 		if archive {
 			v = g.ArchiveVector
 		}
-		games[i] = scfingerprint.PlayerGame{Vector: v, Race: g.Race}
+		games[i] = scfingerprint.PlayerGame{Vector: v, Race: g.Race, Bot: g.Bot}
 	}
 	return games
 }
@@ -248,20 +252,22 @@ func identify(in []gameIn, archive bool) (identifyOut, error) {
 	}
 	games := toGames(in, archive)
 	matches, err := scfingerprint.MatchMany(games, cat, scfingerprint.WithMinZ(minZ))
+	if errors.Is(err, scfingerprint.ErrBotPlayer) {
+		return identifyOut{Verdict: verdictBot, Games: len(games), Candidates: []candidate{}}, nil
+	}
 	if err != nil {
 		return identifyOut{}, err
 	}
 	out := identifyOut{Verdict: verdict.Match(matches, minZ), Games: len(games), Candidates: []candidate{}}
 	if out.Verdict == verdict.Lead {
-		out.Reason = reasonBar
+		out.Reason = reasonFewGames
 	}
 	for _, m := range matches {
 		out.Candidates = append(out.Candidates, candidate{
 			Label:      m.Label,
 			Liquipedia: m.Liquipedia,
-			Z:          m.Z,
+			Cosine:     m.Cosine,
 			SearchFPR:  m.SearchFPR,
-			ClearsBar:  m.ClearsIdentityBar,
 		})
 	}
 	return out, nil
@@ -303,6 +309,9 @@ func sameJS(args []js.Value) (any, error) {
 		opts = append(opts, scfingerprint.WithArchiveModel())
 	}
 	v, err := scfingerprint.Same(toGames(a, archive), toGames(b, archive), opts...)
+	if errors.Is(err, scfingerprint.ErrBotPlayer) {
+		return sameOut{Verdict: verdictBot, Games: len(a) + len(b)}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +322,7 @@ func sameJS(args []js.Value) (any, error) {
 	if out.B, err = identify(b, archive); err != nil {
 		return nil, err
 	}
-	if out.Verdict == verdict.Strong {
+	if out.Verdict == verdict.Lead {
 		both, err := identify(append(append([]gameIn{}, a...), b...), archive)
 		if err != nil {
 			return nil, err

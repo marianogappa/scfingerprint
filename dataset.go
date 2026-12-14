@@ -5,6 +5,7 @@ import (
 
 	"github.com/marianogappa/scfingerprint/internal/dataset"
 	"github.com/marianogappa/scfingerprint/internal/fingerprint"
+	"github.com/marianogappa/scfingerprint/internal/openset"
 	"github.com/marianogappa/scfingerprint/internal/scoring"
 )
 
@@ -24,7 +25,7 @@ type Dataset struct {
 	fps    []*fingerprint.Fingerprint
 	projs  [][]float64 // cached projected embeddings, parallel to fps
 	links  []string    // Liquipedia profile URLs, parallel to fps; "" when unknown
-	bars   []float64   // per-identity claim bars, parallel to fps; 0 when unknown
+	table  *openset.Table
 	// archive marks the archive catalog: games resolved from a Replay are
 	// extracted as ArchiveVector.
 	archive bool
@@ -36,7 +37,11 @@ func NewDataset() (*Dataset, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scfingerprint: loading embedded model: %w", err)
 	}
-	return &Dataset{scorer: scorer}, nil
+	table, err := openset.Modern()
+	if err != nil {
+		return nil, err
+	}
+	return &Dataset{scorer: scorer, table: table}, nil
 }
 
 // BuiltinDataset loads the shipped catalog of known player fingerprints,
@@ -64,12 +69,20 @@ func BuiltinArchiveDataset(minConfidence string) (*Dataset, error) {
 }
 
 func fromDB(db *dataset.DatasetDB, archive bool) (*Dataset, error) {
-	d := &Dataset{scorer: db.Scorer(), archive: archive}
+	newTable := openset.Modern
+	if archive {
+		newTable = openset.Archive
+	}
+	table, err := newTable()
+	if err != nil {
+		return nil, err
+	}
+	d := &Dataset{scorer: db.Scorer(), archive: archive, table: table}
 	// Identities() and Fingerprints() are parallel: both are built in
 	// sorted-by-ID order by NewDefaultDataset.
 	ids := db.Identities()
 	for i, fp := range db.Fingerprints() {
-		if err := d.add(fp, ids[i].Liquipedia, ids[i].IdentityBar()); err != nil {
+		if err := d.add(fp, ids[i].Liquipedia); err != nil {
 			return nil, err
 		}
 	}
@@ -82,7 +95,7 @@ func (d *Dataset) Add(fp *Fingerprint) error {
 	if fp == nil || fp.inner == nil {
 		return fmt.Errorf("scfingerprint: nil fingerprint")
 	}
-	return d.add(fp.inner, "", 0)
+	return d.add(fp.inner, "")
 }
 
 // Len returns the number of fingerprints in the dataset.
@@ -98,7 +111,7 @@ func (d *Dataset) Labels() []string {
 	return out
 }
 
-func (d *Dataset) add(fp *fingerprint.Fingerprint, liquipedia string, bar float64) error {
+func (d *Dataset) add(fp *fingerprint.Fingerprint, liquipedia string) error {
 	proj, err := fp.Projected(d.scorer)
 	if err != nil {
 		return fmt.Errorf("scfingerprint: projecting %q: %w", fp.Meta.Label, err)
@@ -106,7 +119,6 @@ func (d *Dataset) add(fp *fingerprint.Fingerprint, liquipedia string, bar float6
 	d.fps = append(d.fps, fp)
 	d.projs = append(d.projs, proj)
 	d.links = append(d.links, liquipedia)
-	d.bars = append(d.bars, bar)
 	return nil
 }
 
@@ -116,7 +128,11 @@ func newDatasetWithScorer(scorer *scoring.Scorer) (*Dataset, error) {
 	if scorer == nil {
 		return NewDataset()
 	}
-	return &Dataset{scorer: scorer}, nil
+	table, err := openset.Modern()
+	if err != nil {
+		return nil, err
+	}
+	return &Dataset{scorer: scorer, table: table}, nil
 }
 
 // ModelIsSynthetic reports whether the model backing this dataset was trained
