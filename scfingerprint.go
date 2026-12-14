@@ -12,9 +12,10 @@
 //   - [BuiltinDataset]: the shipped catalog of known player fingerprints.
 //   - [BuiltinRegistry]: the shipped identity map, for name lookups.
 //
-// Results always carry a calibrated z-score, evidence count, and operating
-// points cleared — never bare booleans. Community trust depends on honest
-// confidence reporting.
+// Results always carry a score, an evidence count, and the measured rate at
+// which players who are NOT in the catalog score that high — never bare
+// booleans. Community trust depends on honest confidence reporting. Bots are
+// refused outright ([ErrBotPlayer]).
 //
 // The one exception is [Registry], which is a name lookup rather than a
 // measurement: it has no calibration and no error rate, never enters a score,
@@ -46,9 +47,14 @@ type PlayerGame struct {
 	// When set, Replay/PlayerID are ignored.
 	Vector []float64
 
-	// Race of this player in this game, for race-aware sub-fingerprint
-	// matching. Optional; when empty, the global mean is used.
+	// Race of this player in this game. Optional, and informational.
 	Race string
+
+	// Bot marks a game a bot played, for callers passing cached Vectors (when
+	// Replay is set it is detected automatically, and this is ignored).
+	// Bot games are left out, and a player most of whose games are a bot's is
+	// refused with ErrBotPlayer.
+	Bot bool
 
 	// Toon is the account name this game was played on. Optional, and only
 	// read when a [Registry] is supplied via [WithRegistry]; when empty and
@@ -66,6 +72,9 @@ type PlayerVector struct {
 	Vector   []float64 `json:"vector"`    // raw feature vector for FeatureVersion()
 	Frames   int       `json:"frames"`    // game length in frames
 	CmdCount int       `json:"cmd_count"` // commands issued by this player
+	// Bot is true when no human hand could have produced this player's
+	// commands. Pass it on as PlayerGame.Bot when matching cached vectors.
+	Bot bool `json:"bot,omitempty"`
 
 	// Archive is true when the replay records commands on even frames only:
 	// a pre-Remastered (pre-2017) game. Score such games against
@@ -79,27 +88,22 @@ type PlayerVector struct {
 
 // MatchResult is one candidate identity returned by Match or MatchMany.
 type MatchResult struct {
-	Label           string          `json:"label"`                // the fingerprint's label
-	Liquipedia      string          `json:"liquipedia,omitempty"` // the player's Liquipedia profile URL, when known
-	Z               float64         `json:"z"`                    // calibrated z-score, comparable across evidence counts
-	Cosine          float64         `json:"cosine"`               // raw cosine similarity
-	EvidenceN       int             `json:"evidence_n"`           // number of games in the probe
-	OperatingPoints map[string]bool `json:"operating_points"`     // named per-comparison thresholds cleared
-	SearchFPR       float64         `json:"search_fpr"`           // family-wise FPR across the whole catalog (see below)
+	Label      string  `json:"label"`                // the fingerprint's label
+	Liquipedia string  `json:"liquipedia,omitempty"` // the player's Liquipedia profile URL, when known
+	Cosine     float64 `json:"cosine"`               // similarity to this fingerprint; results are ranked by it
+	Z          float64 `json:"z"`                    // Cosine in standard deviations above a typical non-catalog player's
+	EvidenceN  int     `json:"evidence_n"`           // number of games in the probe
 
-	// IdentityBar is the z this particular identity must be cleared by
-	// before the match counts as a claim, and ClearsIdentityBar says whether
-	// it was. Identities differ in how crowded their corner of style space
-	// is: a distinctive player is claimed from about 4.3, while one whose
-	// style is modal for their race needs more before a high score means
-	// them rather than someone who merely plays like them. The bar is
-	// measured per identity at enrollment, never inferred from this probe,
-	// and it does not touch Z, Cosine or SearchFPR. IdentityBar is 0 for
-	// fingerprints added by hand, which are judged on SearchFPR alone.
-	IdentityBar       float64 `json:"identity_bar,omitempty"`
-	ClearsIdentityBar bool    `json:"clears_identity_bar"`
-	CatalogSize       int     `json:"catalog_size"`       // N used for the search-level correction
-	ModelIsSynthetic  bool    `json:"model_is_synthetic"` // true when the backing model was trained on synthetic data
+	// SearchFPR is how often a player who is not in the catalog scores at
+	// least this Cosine against someone in it, given EvidenceN games: the
+	// false-positive rate of claiming this match. It is measured on thousands
+	// of non-catalog ladder accounts against the built-in catalog; for a
+	// catalog changed by hand it is the measured per-entry rate corrected
+	// for catalog size. 1.0 means the score is too common to quote a rate.
+	SearchFPR float64 `json:"search_fpr"`
+
+	CatalogSize      int  `json:"catalog_size"`       // entries searched
+	ModelIsSynthetic bool `json:"model_is_synthetic"` // true when the backing model was trained on synthetic data
 
 	// Registry is what the built-in identity map says about the observed
 	// player, present only when [WithRegistry] was passed. It is a name
@@ -111,14 +115,13 @@ type MatchResult struct {
 
 // Verdict is the result of a pairwise Same comparison.
 type Verdict struct {
-	Z                float64         `json:"z"`                  // calibrated z-score
-	Cosine           float64         `json:"cosine"`             // raw cosine
-	EvidenceN        int             `json:"evidence_n"`         // games on the smaller side, which limit the call
-	GamesA           int             `json:"games_a"`            // games on side a
-	GamesB           int             `json:"games_b"`            // games on side b
-	OperatingPoints  map[string]bool `json:"operating_points"`   // named thresholds cleared
-	FPR              float64         `json:"fpr"`                // strictest false-positive rate this verdict clears; 1.0 = none
-	ModelIsSynthetic bool            `json:"model_is_synthetic"` // true when the backing model was trained on synthetic data
+	Cosine           float64 `json:"cosine"`             // similarity of the two sides
+	Z                float64 `json:"z"`                  // Cosine in standard deviations above two typical different players'
+	EvidenceN        int     `json:"evidence_n"`         // games on the smaller side, which limit the call (bot games excluded)
+	GamesA           int     `json:"games_a"`            // games on side a
+	GamesB           int     `json:"games_b"`            // games on side b
+	FPR              float64 `json:"fpr"`                // how often two different non-catalog players score this high; 1.0 = too common to quote
+	ModelIsSynthetic bool    `json:"model_is_synthetic"` // true when the backing model was trained on synthetic data
 }
 
 // Option configures the top-level API functions.
@@ -134,7 +137,7 @@ func defaultOptions() options {
 	return options{minZ: 2.0}
 }
 
-// WithMinZ sets the minimum calibrated z-score for a result to be returned.
+// WithMinZ sets the minimum Z for a result to be returned.
 // The default (2.0) suppresses noise; set to math.Inf(-1) to see everything.
 func WithMinZ(z float64) Option {
 	return func(o *options) { o.minZ = z }
@@ -177,6 +180,7 @@ func Extract(r *Replay) ([]PlayerVector, error) {
 			Vector:   pf.Vector,
 			Frames:   pf.Frames,
 			CmdCount: pf.CmdCount,
+			Bot:      pf.Bot,
 
 			Archive:       pf.Archive,
 			ArchiveVector: pf.ArchiveVector,

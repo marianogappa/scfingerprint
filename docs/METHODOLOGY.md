@@ -48,42 +48,66 @@ switches, and usually even race switches.
    variation is equally informative.
 4. **Cosine similarity** between the whitened vectors. A player's
    *fingerprint* is the mean of their whitened per-game vectors.
-5. **Cohort normalization**: the raw cosine is z-normalized against a cohort
-   of reference fingerprints (z-norm) and against the probe's own scores vs
-   that cohort (t-norm), then averaged. This is what makes low
-   false-positive-rate operating points usable — raw cosine alone loses ~40
-   points of true-positive rate at FPR 10⁻³.
-6. **Evidence-count calibration**: a probe averaged from n games has smaller
-   variance than a single game, so scores are calibrated per evidence bucket
-   (1, 2, 3, 5, 8+ games). Without this, one 84-game aggregate once out-ranked
-   everything for the wrong reason.
+5. **Bots are refused first.** Each game runs through the same bot detector
+   screpdb uses (`internal/botdetect`: same-frame command share, select→order
+   bursts, far coordinate jumps, sustained APM above 900). Bot games are left
+   out, and a player at least half of whose games are a bot's is refused with
+   `ErrBotPlayer`. On the open-set corpus it flagged 134 ladder accounts, and
+   no pro account.
+6. **Calibrate against strangers, not against pros.** The cosine is compared
+   with how thousands of non-catalog ladder accounts score, per evidence
+   bucket (1, 2, 3, 5, 8+ games). The tables live in `internal/openset`,
+   built by `go run ./internal/cmd/openset calibrate`.
+
+Earlier versions cohort-normalized the cosine (z-norm plus t-norm against 30
+pros). That looked excellent on pros, but t-norm divides by how spread out a
+probe's scores against the cohort are, and amateurs' scores are tightly
+bunched, so t-norm inflated every amateur. It was the main cause of a 5–7%
+false-positive rate on ordinary ladder players
+([OPEN_SET_EVALUATION.md](OPEN_SET_EVALUATION.md)). Raw cosine, calibrated on
+strangers, does not have that failure.
 
 ## What the numbers mean
 
-A result is always a **calibrated z-score plus a games-of-evidence count plus
-named operating points** — never a bare yes/no.
+A result is always **a similarity, a games-of-evidence count and a measured
+false-positive rate**, never a bare yes/no.
 
-- **Operating points** are false-positive-rate budgets measured on impostor
-  pools: `fpr_1e2` (≈1-in-100), `fpr_1e3` (≈1-in-1,000), `fpr_1e4`
-  (≈1-in-10,000). "Clears fpr_1e3" means: at this threshold, fewer than 1 in
-  1,000 wrong-person comparisons would score this high.
-- **Single game = strong lead, not confirmation.** Validated single-game
-  performance on the pro 1v1 corpus: EER 0.21%, TPR 0.997 at FPR 10⁻³.
-  Excellent — but a lead.
-- **3+ games = high confidence.** At 3 games of evidence, same-race
-  impostors: EER 0.05%, TPR 1.000 at FPR 10⁻³ in the validated spike.
-- **Use-case guidance**:
-  - *Alias identification* ("who is this smurf?") is a **1:N search** — every
-    additional catalog identity is another chance at a false positive.
-    Demand multi-game evidence and treat single-game hits as leads to gather
-    more games for.
-  - *Tournament ghosting / account verification* ("is this player X?") is
-    **1:1 verification** — one hypothesis, much easier. Single-game evidence
-    is often adequate for suspicion; a handful of games settles it.
-    The evidence count is the smaller side: one game against 65 is one game
-    of evidence, scored with the smaller side as the probe so it gets the
-    calibration bucket its size deserves.
+- **`SearchFPR`** (1:N) is how often a player who is *not* in the catalog
+  scores at least this high against someone in it, with this many games. It
+  is measured, not modelled: the share of held-out non-catalog ladder
+  accounts that reached the score. `1.0` means "too common to quote".
+- **`FPR`** (1:1, `Same`) is the same for two different players, measured on
+  ladder opponents (two accounts that met in a game are two people, and they
+  share rating, region and era, which makes them the hard case).
+- **Tiers.** A 1:N result is a *lead* when strangers reach its score at most
+  3 times in 1,000, and *strong* when that holds on 3+ games. A 1:1 result
+  is a *lead* at 1 in 1,000, and is never strong.
+- **`Z`** expresses the cosine in standard deviations above a typical
+  stranger. It is for display and the `--min-z` filter, not for decisions.
 
+### Open-set error rates
+
+Measured on the held-out test fold: accounts that took no part in training,
+calibration or choosing the bars. Rates are per probe, 95% Wilson intervals.
+
+| Games | Strangers named as a pro | Pros named correctly | Pros given the wrong name |
+|---|---|---|---|
+| 1 | 0.41% [0.29–0.60] (lead only) | 58% (lead only) | 2.1% |
+| 3 | 1.02% [0.70–1.50] | 81% | 2.7% |
+| 5 | 1.49% [0.99–2.25] | 86% | 2.1% |
+| 10 | 2.22% [1.33–3.70] | 92% | 1.2% |
+
+- The stranger rates are an **upper bound**. They come from 5–9 accounts, and
+  5 of the 7 named at 3+ games play at 2,400–2,700 MMR and match the same pro
+  on nearly every probe (similarity 0.90–0.99). They are probably
+  unregistered alts. None could be proven to be someone else.
+- Before this change the same probes flagged 6.6–8.3% of strangers (screpdb's
+  "high" tier) and 4.6–6.4% as strong.
+- `Same`, 3+ games on the smaller side: 0.4% of opponent pairs reach a lead
+  (2.5–2.9% among accounts outside the training corpus, 2 of 68–81 pairs).
+  The same account is recognised 95–99% of the time.
+
+## Model provenance: shipped vs validated
 ## Model provenance: shipped vs validated
 
 The EER and TPR numbers cited above were measured on a model trained on a
@@ -107,7 +131,7 @@ The library and CLI surface this:
 The gap will close when the real model is committed. Until then, treat all
 CLI output as structurally valid but numerically meaningless.
 
-## Validated results
+## Validated results (closed set: pros against pros)
 
 From the research spike (~2,900 1v1 ladder replays across 23 identities, plus
 ~1,000 casual team-game replays):
@@ -131,6 +155,17 @@ From the research spike (~2,900 1v1 ladder replays across 23 identities, plus
   account whose games do not cohere *within* a single race stays out.
 
 ## Honest limitations
+
+- **Single games are leads, never strong.** Strangers resemble some pro in a
+  single game far more often than across several.
+- **Ordinary players resemble each other more than pros do** (about 10× more
+  crowded in the scoring space), which is why `Same` between two amateurs is
+  capped at a lead.
+- **The same pro on two accounts is hard to link** when the accounts are on
+  different races: the style is race-specific.
+- **The stranger population is ladder players** from the local corpus and
+  screpharvest. Other populations (team games, other servers) are not
+  measured.
 
 - **Enrollment needs games, but not many.** Fingerprints stabilize around ~30+
   enrollment games. Below that, expect noisier scores; the format tracks its

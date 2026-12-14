@@ -87,11 +87,6 @@ func TestMatchWithReplay(t *testing.T) {
 		if results[0].EvidenceN != 1 {
 			t.Fatalf("EvidenceN = %d, want 1", results[0].EvidenceN)
 		}
-		for _, op := range []string{"fpr_1e2", "fpr_1e3", "fpr_1e4"} {
-			if _, ok := results[0].OperatingPoints[op]; !ok {
-				t.Fatalf("missing operating point %q", op)
-			}
-		}
 	}
 }
 
